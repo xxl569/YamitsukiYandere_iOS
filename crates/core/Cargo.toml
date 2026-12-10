@@ -1,0 +1,13 @@
+[package]
+name = "gal_core"
+version = "0.1.0"
+edition = "2021"
+description = "《病みつきヤンデレハーレム！(DL版)》纯 Rust 核心库：零拷贝 VFS、MICOCG01/AM2/MAL/OGG 媒体管线、纹理 LRU、system.dat 与 SDT VM"
+
+# 严禁在本 crate 引入任何 godot / gdext 依赖，所有对外输出均为纯 Rust POD 与字节缓冲
+[dependencies]
+encoding_rs = "0.8"
+memmap2 = "0.9"
+png = { version = "0.17", default-features = false }
+thiserror = "1.0"
+zune-jpeg = "0.5"

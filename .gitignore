@@ -1,0 +1,56 @@
+# Rust 构建产物与原生库（所有目录规则均加前导 / 防误伤 crates/**/src/*）
+/target/
+/godot_app/bin/*.dll
+/godot_app/bin/*.dylib
+/godot_app/bin/*.so
+/godot_app/bin/ios/*.a
+*.dll
+*.dylib
+*.so
+*.a
+*.lib
+*.pdb
+*.exe
+
+# Godot 缓存与导出中间产物
+/.godot/
+/godot_app/.godot/
+/build/*
+!/build/.gdignore
+/godot_app/build/
+/artifacts/
+/reports/
+*.pck
+*.ipa
+*.xcarchive
+*.xcodeproj/
+
+# 严禁提交原版游戏版权资产与外置包（BYOA 壳肉分离红线）
+*.dat
+*.DAT
+*.mg2
+*.MG2
+*.am2
+*.AM2
+*.mal
+*.MAL
+*.sdt
+*.SDT
+*.ogg
+*.OGG
+*.ogv
+*.OGV
+*.mp4
+*.MP4
+/game_data/
+/saves/
+/godot_app/saves/
+
+# 系统、日志与临时文件
+.DS_Store
+Thumbs.db
+godot.log
+*.log
+*.tmp
+__pycache__/
+*.pyc

@@ -1,0 +1,267 @@
+name: Build YamitsukiYandere iOS TrollStore IPA
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: "4.3-stable"
+  GODOT_TEMPLATES_DIR_NAME: "4.3.stable"
+  IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+  EXPORT_PRESET: "iOS"
+  APP_NAME: "YamitsukiYandere_iOS"
+  ARTIFACT_PREFIX: "YamitsukiYandere"
+
+jobs:
+  build-ios-ipa:
+    runs-on: macos-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain (aarch64-apple-ios)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - name: Cache Cargo registry & target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-ios-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-ios-
+
+      - name: Build Rust iOS arm64 static library
+        shell: bash
+        run: |
+          set -euo pipefail
+          export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET}"
+          cargo rustc --release --target aarch64-apple-ios -p godot_bridge --lib --crate-type=staticlib
+          mkdir -p godot_app/bin/ios
+          cp -f target/aarch64-apple-ios/release/libgodot_bridge.a godot_app/bin/ios/libgodot_bridge.a
+          ls -lh godot_app/bin/ios/libgodot_bridge.a
+          LIPO_OUT="$(lipo -info godot_app/bin/ios/libgodot_bridge.a)"
+          echo "[INFO] staticlib lipo: ${LIPO_OUT}"
+          echo "${LIPO_OUT}" | grep -q "Non-fat file:.*is architecture: arm64"
+          (nm -gU godot_app/bin/ios/libgodot_bridge.a 2>/dev/null || true) | grep -q "_yamitsuki_gdext_init"
+          echo "[PASS] _yamitsuki_gdext_init symbol and pure arm64 verified in libgodot_bridge.a"
+
+      - name: Install ldid
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v ldid >/dev/null 2>&1; then
+            brew install ldid || brew install ldid-procursus
+          fi
+          which ldid
+
+      - name: Install Godot 4.3-stable and iOS Export Templates
+        shell: bash
+        run: |
+          set -euo pipefail
+          GODOT_CACHE_DIR="${RUNNER_TEMP}/godot_${GODOT_VERSION}"
+          mkdir -p "${GODOT_CACHE_DIR}"
+
+          curl -fSL -o "${GODOT_CACHE_DIR}/godot.zip" \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_macos.universal.zip"
+          unzip -q -o "${GODOT_CACHE_DIR}/godot.zip" -d "${GODOT_CACHE_DIR}"
+          GODOT_BIN="${GODOT_CACHE_DIR}/Godot.app/Contents/MacOS/Godot"
+          chmod +x "${GODOT_BIN}"
+          "${GODOT_BIN}" --version
+          echo "GODOT_BIN=${GODOT_BIN}" >> "${GITHUB_ENV}"
+
+          TPL_DIR="${HOME}/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATES_DIR_NAME}"
+          mkdir -p "${TPL_DIR}"
+          curl -fSL -o "${GODOT_CACHE_DIR}/templates.tpz" \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz"
+          unzip -q -o "${GODOT_CACHE_DIR}/templates.tpz" -d "${GODOT_CACHE_DIR}/tpl_extract"
+          cp -R "${GODOT_CACHE_DIR}/tpl_extract/templates/." "${TPL_DIR}/"
+          ls -lh "${TPL_DIR}"
+
+      - name: Export Godot iOS Xcode Project and PCK
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p godot_app/build/ios artifacts reports
+          "${GODOT_BIN}" --headless --path "${PWD}/godot_app" --import --quit || true
+          "${GODOT_BIN}" --headless --path "${PWD}/godot_app" --export-release "${EXPORT_PRESET}" "build/ios/${APP_NAME}.xcodeproj"
+          test -d "godot_app/build/ios/${APP_NAME}.xcodeproj"
+
+          # 通过 package_trollstore_ipa.py export-pck 导出并硬检 PCK（自动隔离 .a 防混入 .pck）
+          python3 tools/package_trollstore_ipa.py export-pck \
+            --godot "${GODOT_BIN}" \
+            --project "${PWD}/godot_app" \
+            --preset "${EXPORT_PRESET}" \
+            --output "${PWD}/artifacts/${APP_NAME}.pck" \
+            --skip-import
+          ls -lh "artifacts/${APP_NAME}.pck"
+
+      - name: Patch exported pbxproj to prevent duplicate libgodot_bridge.a linking
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+
+          app_name = os.environ["APP_NAME"]
+          pbx_path = Path(f"godot_app/build/ios/{app_name}.xcodeproj/project.pbxproj")
+          assert pbx_path.is_file(), f"Missing pbxproj: {pbx_path}"
+          orig = pbx_path.read_text(encoding="utf-8")
+          lines = orig.splitlines(keepends=True)
+
+          dead_build_uuids = set()
+          for line in lines:
+              if "libgodot_bridge.a" in line and "isa = PBXBuildFile" in line:
+                  m_uuid = re.match(r"^\s*([0-9A-Fa-f]{24})\b", line)
+                  if m_uuid:
+                      dead_build_uuids.add(m_uuid.group(1))
+
+          removed_lines = 0
+          in_other_ldflags = False
+          patched_lines = []
+          for line in lines:
+              if "libgodot_bridge.a" in line and (
+                  "isa = PBXBuildFile" in line
+                  or "in Frameworks" in line
+                  or "in Embed Frameworks" in line
+                  or "in Resources" in line
+                  or "in Copy Files" in line
+              ):
+                  removed_lines += 1
+                  continue
+              if dead_build_uuids:
+                  m_ref = re.match(r"^\s*([0-9A-Fa-f]{24})\b", line)
+                  if m_ref and m_ref.group(1) in dead_build_uuids:
+                      removed_lines += 1
+                      continue
+
+              if re.search(r"\bOTHER_LDFLAGS\s*=\s*\"", line) and (
+                  "libgodot_bridge.a" in line or "-lgodot_bridge" in line
+              ):
+                  cleaned = re.sub(r'(?:-force_load\s+)?[^\s"]*libgodot_bridge\.a', "", line)
+                  cleaned = re.sub(r"-lgodot_bridge\b", "", cleaned)
+                  removed_lines += 1
+                  patched_lines.append(cleaned)
+                  continue
+
+              if re.search(r"\bOTHER_LDFLAGS\s*=\s*\(", line):
+                  in_other_ldflags = True
+                  patched_lines.append(line)
+                  continue
+              if in_other_ldflags:
+                  if ");" in line:
+                      in_other_ldflags = False
+                      patched_lines.append(line)
+                      continue
+                  if "libgodot_bridge.a" in line or "-lgodot_bridge" in line:
+                      removed_lines += 1
+                      continue
+
+              patched_lines.append(line)
+
+          pbx_path.write_text("".join(patched_lines), encoding="utf-8")
+          print(
+              f"[INFO] pbxproj patched: dead_build_uuids={len(dead_build_uuids)}, "
+              f"removed/cleaned {removed_lines} duplicate staticlib reference line(s)"
+          )
+
+          expected_a = (pbx_path.parent.parent / "../../bin/ios/libgodot_bridge.a").resolve()
+          assert expected_a.is_file(), f"Missing staticlib at expected force_load path: {expected_a}"
+          print(f"[PASS] Verified force_load target: {expected_a} ({expected_a.stat().st_size} B)")
+          PY
+
+      - name: Build unsigned arm64 App via xcodebuild (-force_load + -u)
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project "godot_app/build/ios/${APP_NAME}.xcodeproj" \
+            -scheme "${APP_NAME}" \
+            -destination 'generic/platform=iOS' \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath "godot_app/build/ios/derived" \
+            DEVELOPMENT_TEAM="" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET}" \
+            OTHER_LDFLAGS='$(inherited) -force_load $(PROJECT_DIR)/../../bin/ios/libgodot_bridge.a -Wl,-u,_yamitsuki_gdext_init -framework Security -framework CoreFoundation -framework SystemConfiguration -liconv -Wl,-no_warn_duplicate_libraries' \
+            build
+
+      - name: Strip _CodeSignature, ldid sign, package TrollStore IPA & verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          APP_CANDIDATES=(godot_app/build/ios/derived/Build/Products/Release-iphoneos/*.app)
+          if [[ "${#APP_CANDIDATES[@]}" -eq 0 ]]; then
+            echo "[FAIL] 未找到编译产出的 .app 目录"
+            exit 1
+          fi
+          APP_PATH="${APP_CANDIDATES[0]}"
+          echo "[INFO] Built App: ${APP_PATH}"
+
+          EXEC_NAME="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "${APP_PATH}/Info.plist")"
+          EXEC_PATH="${APP_PATH}/${EXEC_NAME}"
+          test -f "${EXEC_PATH}"
+
+          # 校验纯 arm64 与 _yamitsuki_gdext_init 入口符号未被剥离
+          EXEC_LIPO="$(lipo -info "${EXEC_PATH}")"
+          echo "[INFO] Executable lipo: ${EXEC_LIPO}"
+          echo "${EXEC_LIPO}" | grep -q "Non-fat file:.*is architecture: arm64"
+          (nm -gU "${EXEC_PATH}" 2>/dev/null || true) | grep -q "_yamitsuki_gdext_init"
+          echo "[PASS] _yamitsuki_gdext_init symbol and pure arm64 verified in final executable ${EXEC_NAME}"
+
+          rm -rf "${APP_PATH}/_CodeSignature"
+          ldid -SEntitlements_TrollStore.plist "${EXEC_PATH}"
+
+          # 校验 ldid -e 三项必需 Entitlements 完整落盘
+          ENT_DUMP="$(ldid -e "${EXEC_PATH}")"
+          echo "${ENT_DUMP}"
+          echo "${ENT_DUMP}" | grep -q "get-task-allow"
+          echo "${ENT_DUMP}" | grep -q "com.apple.developer.kernel.increased-memory-limit"
+          echo "${ENT_DUMP}" | grep -q "com.apple.developer.kernel.extended-virtual-addressing"
+          echo "[PASS] ldid -e verified all 3 TrollStore entitlements"
+
+          python3 tools/package_trollstore_ipa.py prepare-shell \
+            --app "${APP_PATH}" \
+            --output "artifacts/${ARTIFACT_PREFIX}_Shell.zip" \
+            --strip-pck
+
+          python3 tools/package_trollstore_ipa.py package \
+            --app-shell "artifacts/${ARTIFACT_PREFIX}_Shell.zip" \
+            --pck "artifacts/${APP_NAME}.pck" \
+            --output "artifacts/${ARTIFACT_PREFIX}_TrollStore.ipa" \
+            --entitlements "Entitlements_TrollStore.plist"
+
+          python3 tools/package_trollstore_ipa.py verify-ipa \
+            --ipa "artifacts/${ARTIFACT_PREFIX}_TrollStore.ipa" \
+            --icon "godot_app/assets/icons/app_icon.png" \
+            --report "reports/ipa_report.json"
+
+          cat reports/ipa_report.json
+
+      - name: Upload TrollStore IPA, Shell.zip & verification report
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.APP_NAME }}_TrollStore
+          path: |
+            artifacts/${{ env.ARTIFACT_PREFIX }}_TrollStore.ipa
+            artifacts/${{ env.ARTIFACT_PREFIX }}_Shell.zip
+            reports/ipa_report.json
+          if-no-files-found: error

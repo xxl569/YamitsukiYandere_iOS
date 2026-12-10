@@ -1,0 +1,81 @@
+[gd_scene load_steps=8 format=3]
+
+[ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
+[ext_resource type="PackedScene" path="res://scenes/StageViewport.tscn" id="2_stage"]
+[ext_resource type="Script" path="res://scripts/ui/title_overlay.gd" id="3_title"]
+[ext_resource type="Script" path="res://scripts/ui/dialogue_hud.gd" id="4_hud"]
+[ext_resource type="Script" path="res://scripts/ui/choice_modal.gd" id="5_choice"]
+[ext_resource type="Script" path="res://scripts/ui/modal_stack.gd" id="6_modal"]
+[ext_resource type="Script" path="res://scripts/audio_pool.gd" id="7_audio"]
+
+[node name="Main" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_main")
+
+[node name="BlackBg" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(0, 0, 0, 1)
+
+[node name="StageContainer" type="AspectRatioContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+ratio = 1.77778
+stretch_mode = 2
+alignment_horizontal = 1
+alignment_vertical = 1
+
+[node name="StageViewport" parent="StageContainer" instance=ExtResource("2_stage")]
+layout_mode = 2
+
+[node name="StageInputCatcher" type="Control" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 0
+
+[node name="MobileUiSafeArea" type="MarginContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="TitleOverlay" type="Control" parent="MobileUiSafeArea"]
+layout_mode = 2
+script = ExtResource("3_title")
+
+[node name="DialogueHud" type="Control" parent="MobileUiSafeArea"]
+layout_mode = 2
+script = ExtResource("4_hud")
+
+[node name="ChoiceModal" type="Control" parent="MobileUiSafeArea"]
+layout_mode = 2
+script = ExtResource("5_choice")
+
+[node name="ModalStack" type="Control" parent="MobileUiSafeArea"]
+layout_mode = 2
+script = ExtResource("6_modal")
+
+[node name="AudioPool" type="Node" parent="."]
+script = ExtResource("7_audio")

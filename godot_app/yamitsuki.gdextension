@@ -1,0 +1,10 @@
+[configuration]
+entry_symbol = "yamitsuki_gdext_init"
+compatibility_minimum = "4.3"
+reloadable = true
+
+[libraries]
+windows.debug.x86_64 = "res://bin/godot_bridge.dll"
+windows.release.x86_64 = "res://bin/godot_bridge.dll"
+ios.debug.arm64 = "res://bin/ios/libgodot_bridge.a"
+ios.release.arm64 = "res://bin/ios/libgodot_bridge.a"

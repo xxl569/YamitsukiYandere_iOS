@@ -1,0 +1,15 @@
+[package]
+name = "godot_bridge"
+version = "0.1.0"
+edition = "2021"
+description = "《病みつきヤンデレハーレム！(DL版)》Godot 4.3 GDExtension 桥接层（Panic 防火墙、后台解码查重合并、GPU LRU、AM2 原地 update、2ms VM 护栏）"
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+gal_core = { path = "../core" }
+godot = { version = "0.2", features = ["api-4-3"] }
+
+[dev-dependencies]
+png = { version = "0.17", default-features = false }
